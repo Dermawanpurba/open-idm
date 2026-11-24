@@ -122,6 +122,11 @@ impl Manager {
     }
 
     pub async fn video_info(&self, url: &str) -> Result<crate::video::VideoInfo, String> {
+        self.info_with_headers(url, &BTreeMap::new()).await
+    }
+
+    pub async fn info_with_headers(&self, url: &str, headers: &BTreeMap<String, String>) -> Result<crate::video::VideoInfo, String> {
+        if crate::drive::file_id(url).is_some() { return crate::drive::info(&self.client, url, headers).await; }
         crate::video::Tools::at(&self.data_dir).info(url).await
     }
 
@@ -135,9 +140,9 @@ impl Manager {
 
     pub fn add(self: &Arc<Self>, task: NewTask) -> Result<TaskRow, String> {
         let url = http_url(&task.url).ok_or("Tautan tidak valid.")?;
-        let format_id = task.format_id.unwrap_or_else(|| {
+        let format_id = if crate::drive::file_id(url.as_str()).is_some() { "direct".into() } else { task.format_id.unwrap_or_else(|| {
             if crate::video::needs_extractor(url.as_str()) { "best" } else { "direct" }.into()
-        });
+        }) };
         if format_id != "direct" { crate::video::selector(&format_id)?; }
         let filename = resolve_filename(task.filename.as_deref(), None, &url);
         let category = valid_category(task.category.as_deref()).unwrap_or_else(|| category_for(&filename));
@@ -379,7 +384,9 @@ impl Manager {
         let result = {
             let tools = crate::video::Tools::at(&self.data_dir);
             let download: std::pin::Pin<Box<dyn std::future::Future<Output = Result<Outcome, engine::EngineError>> + Send + '_>> =
-                if row.format_id != "direct" && !row.format_id.is_empty() {
+                if crate::drive::file_id(job.url.as_str()).is_some() {
+                    Box::pin(crate::drive::download(&self.client, &job, &cfg, &run.progress, run.stop.clone(), Some(first_tx)))
+                } else if row.format_id != "direct" && !row.format_id.is_empty() {
                     Box::pin(tools.download(&job, &row.format_id, cfg.segments, &run.progress, run.stop.clone(), Some(first_tx)))
                 } else {
                     Box::pin(engine::run(&self.client, &job, &cfg, &run.progress, run.stop.clone(), Some(first_tx)))

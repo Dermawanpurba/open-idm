@@ -62,7 +62,7 @@ fn new_task(item: &CaptureItem, url: &url::Url, filename: Option<String>, reques
 /// Handles one request from the browser extension and produces its reply.
 pub async fn handle<P: Prompter, U: UiHooks>(request: Request, m: &Arc<Manager>, prompter: &P, ui: &U) -> Response {
     match request {
-        Request::Info { id, url } => match m.video_info(&url).await {
+        Request::Info { id, url, headers } => match m.info_with_headers(&url, &headers).await {
             Ok(info) => Response { id, ok: true, info: serde_json::to_value(info).ok(), ..Default::default() },
             Err(message) => Response::error(id, message),
         },
@@ -80,8 +80,20 @@ pub async fn handle<P: Prompter, U: UiHooks>(request: Request, m: &Arc<Manager>,
         Request::Add { id, item } => {
             let Some(url) = http_url(&item.url) else { return Response::error(id, INVALID_URL) };
             let mut task = new_task(&item, &url, item.filename.clone(), &id);
-            let is_video = openidm_core::video::needs_extractor(url.as_str()) ||
-                item.format_id.as_deref().is_some_and(|f| f != "direct");
+            let drive = openidm_core::drive::file_id(url.as_str()).is_some();
+            if drive {
+                match m.info_with_headers(url.as_str(), &task.headers).await {
+                    Ok(info) => {
+                        task.filename = task.filename.or(Some(info.filename));
+                        task.category = Some(info.category);
+                        task.filesize = info.filesize;
+                        task.format_id = Some("direct".into());
+                    }
+                    Err(message) => return Response::error(id, message),
+                }
+            }
+            let is_video = !drive && (openidm_core::video::needs_extractor(url.as_str()) ||
+                item.format_id.as_deref().is_some_and(|f| f != "direct"));
             if is_video {
                 let format = item.format_id.as_deref().unwrap_or("best");
                 if let Err(message) = openidm_core::video::selector(format) { return Response::error(id, message); }

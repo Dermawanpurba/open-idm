@@ -74,8 +74,14 @@ async function withSessionCookies(url, headers, incognito = false) {
   } catch { /* Without cookies the app still tries; a refusal hands the download back to the browser. */ }
   return headers;
 }
+function pageUrl(value, sender) {
+  // Drive's video player runs inside a Google iframe with a different URL from its file page.
+  const frameHost = httpUrl(sender.url) ? new URL(sender.url).hostname : "";
+  const googleFrame = ["google.com", "googleusercontent.com", "googleapis.com"].some(host => frameHost === host || frameHost.endsWith(`.${host}`));
+  return sender.frameId > 0 && googleFrame && OpenIDM.driveFileUrl(sender.tab?.url) || httpUrl(value);
+}
 async function download(payload, tabId, sender = {}) {
-  const url = httpUrl(payload.url);
+  const url = pageUrl(payload.url, sender);
   if (!url) throw new Error("Masukkan tautan HTTP atau HTTPS yang valid.");
   const options = await settings();
   const mode = isUI(sender) && payload.engine ? payload.engine : options.mode;
@@ -89,12 +95,13 @@ async function download(payload, tabId, sender = {}) {
   // Headers belong to this exact resource, never an unrelated request in its tab.
   const headers = { ...(match?.headers || {}) };
   if (!headers.Referer && httpUrl(sender.tab?.url)) headers.Referer = sender.tab.url;
-  if (direct) await withSessionCookies(url, headers, Boolean(sender.tab?.incognito));
+  const drive = OpenIDM.driveDownloadUrl(url);
+  if (direct || drive) await withSessionCookies(drive || url, headers, Boolean(sender.tab?.incognito));
   {
     try {
       const reply = await OpenIDMNative.request({ type: "add", url, filename: safeFilename(payload.filename) || undefined,
         filesize: Math.max(0, Number(payload.filesize) || 0), headers,
-        format_id: direct ? "direct" : String(payload.format_id || "best") });
+        format_id: direct || drive ? "direct" : String(payload.format_id || "best") }, { timeout: 140000 });
       return { success: true, engine: "app", task_id: reply.task_id };
     } catch (error) {
       // A refusal is final: retrying through Chrome could fetch something the app rejected for a reason.
@@ -168,9 +175,12 @@ async function handle(request, sender) {
     }
     case "DOWNLOAD_VIDEO": return download(request.payload || {}, tabId, sender);
     case "FETCH_INFO": {
-      const url = httpUrl(request.url);
+      const url = pageUrl(request.url, sender);
       if (!url) throw new Error("Tautan tidak valid.");
-      const reply = await OpenIDMNative.request({ type: "info", url });
+      const headers = {};
+      const drive = OpenIDM.driveDownloadUrl(url);
+      if (drive) await withSessionCookies(drive, headers, Boolean(sender.tab?.incognito));
+      const reply = await OpenIDMNative.request({ type: "info", url, ...(drive ? { headers } : {}) }, { timeout: 130000 });
       return { success: true, info: reply.info };
     }
     case "OPEN_DASHBOARD": {

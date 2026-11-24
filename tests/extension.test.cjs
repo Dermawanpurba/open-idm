@@ -487,3 +487,52 @@ test('a direct file added from the popup carries the session cookies too', async
   assert.equal(result.engine, 'app');
   assert.equal(w.native.sent[0].headers.Cookie, 'SID=abc');
 });
+
+test('Drive iframe analysis and clicks use the parent file and the download endpoint cookies', async () => {
+  const w = worker();
+  const file = 'https://drive.google.com/file/d/test-file/view?resourcekey=key&authuser=2';
+  const sender = { id: 'test', frameId: 4, url: 'https://docs.google.com/player?id=internal', tab: { id: 3, url: file } };
+  w.jar.cookies = [
+    { prefix: 'https://drive.usercontent.google.com/', name: 'SESSION', value: 'download-session' },
+    { prefix: 'https://drive.google.com/', name: 'WRONG_HOST', value: 'preview-session' },
+  ];
+  w.native.reply = m => ({ id: m.id, ok: true, task_id: 'drive-1', info: { url: file, filename: 'movie.mp4', direct: true, formats: [{ format_id: 'direct' }] } });
+  const info = await w.send({ action: 'FETCH_INFO', url: sender.url }, sender);
+  assert.equal(info.info.direct, true);
+  const result = await w.send({ action: 'DOWNLOAD_VIDEO', payload: { url: sender.url, filename: 'movie.mp4' } }, sender);
+  assert.equal(result.engine, 'app');
+  for (const request of w.native.sent) {
+    assert.equal(request.url, file);
+    assert.equal(request.headers.Cookie, 'SESSION=download-session');
+  }
+  assert.equal(w.native.sent[1].format_id, 'direct');
+  assert.equal(w.native.sent[1].filename, 'movie.mp4');
+  const endpoint = new URL(w.jar.queries[0].url);
+  assert.equal(endpoint.searchParams.get('resourcekey'), 'key');
+  assert.equal(endpoint.searchParams.get('authuser'), '2');
+  assert.equal(w.calls.started.length, 0);
+});
+
+test('unrelated frames keep their own video URL and private Drive frames never use normal cookies', async () => {
+  const w = worker();
+  w.native.reply = m => ({ id: m.id, ok: true, info: { formats: [] } });
+  const file = 'https://drive.google.com/file/d/test-file/view';
+  const sender = { id: 'test', frameId: 2, url: 'https://unrelated.test/player', tab: { id: 3, url: file } };
+  await w.send({ action: 'FETCH_INFO', url: sender.url }, sender);
+  assert.equal(w.native.sent[0].url, sender.url);
+  sender.url = 'https://docs.google.com/player';
+  sender.tab.incognito = true;
+  await w.send({ action: 'FETCH_INFO', url: sender.url }, sender);
+  assert.equal(w.native.sent[1].url, file);
+  assert.equal(w.jar.queries.length, 0);
+});
+
+test('silent video analysis returns an actionable error after its deadline', async () => {
+  const w = worker();
+  const pending = w.send({ action: 'FETCH_INFO', url: 'https://youtube.com/watch?v=test' });
+  await w.settle();
+  await w.advance(131000);
+  const result = await pending;
+  assert.equal(result.success, false);
+  assert.match(result.error, /tidak merespons/);
+});

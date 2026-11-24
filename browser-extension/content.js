@@ -3,10 +3,14 @@
   "use strict";
   if (!document.body || location.origin === "http://127.0.0.1:6899") return;
   const cache = new Map();
+  const panels = new Map();
+  const sizes = new ResizeObserver(schedulePosition);
   let lastUrl = location.href;
   function send(message) {
     return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error("OpenIDM tidak merespons. Coba lagi atau buka OpenIDM Desktop.")), 145000);
       chrome.runtime.sendMessage(message, response => {
+        clearTimeout(timer);
         const error = chrome.runtime.lastError;
         if (error) reject(new Error("Ekstensi diperbarui. Muat ulang halaman ini."));
         else if (!response || response.error || response.success === false) reject(new Error(response?.error || "Ekstensi tidak merespons."));
@@ -33,6 +37,7 @@
     return `${(value / 1024 ** i).toFixed(1)} ${["B", "KB", "MB", "GB", "TB"][i]}`;
   }
   function playerUrl(player) {
+    if (OpenIDM.driveFileUrl(location.href)) return location.href;
     if (player.tagName === "IFRAME") {
       const src = player.getAttribute("data-litespeed-src") || player.getAttribute("src") || player.getAttribute("data-src") || "";
       const yt = src.match(/(?:youtube\.com\/(?:embed\/|v\/|shorts\/)|youtube-nocookie\.com\/embed\/|youtu\.be\/)([a-zA-Z0-9_-]{11})/i);
@@ -56,7 +61,7 @@
       if (!info) {
         const response = await send({ action: "FETCH_INFO", url });
         info = response.info;
-        if (info?.formats?.length) {
+        if (info?.formats?.length && !OpenIDM.driveFileUrl(info.url)) {
           if (cache.size >= 20) cache.delete(cache.keys().next().value);
           cache.set(cacheKey, info);
         }
@@ -106,8 +111,8 @@
         if (item.disabled) return;
         item.disabled = true;
         toast("Memulai unduhan…", "info");
-        const payload = { url: info.url || location.href, format_id: format.format_id, category: format.category || "Video", filesize: format.filesize || 0 };
-        if (format.direct) { payload.kind = "direct"; payload.contentType = format.contentType || ""; }
+        const payload = { url: info.url || location.href, format_id: format.format_id, category: format.category || info.category || "Video", filesize: format.filesize || 0 };
+        if (format.direct || info.direct) { payload.kind = "direct"; payload.contentType = format.contentType || ""; payload.filename = info.filename; }
         else {
           payload.title = info.title;
           const title = (info.title || "video").replace(/[\\/*?:"<>|]/g, "").trim();
@@ -125,16 +130,22 @@
     }
   }
   function attach(container, player) {
-    if (container.querySelector(":scope > .openidm-floating-panel")) return;
+    if (panels.has(player)) return;
     const panel = document.createElement("div");
     panel.className = "openidm-floating-panel";
     panel.innerHTML = `<button class="openidm-btn-pill" type="button" aria-expanded="false"><svg class="openidm-play-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M5 16v5h14v-5"/></svg><span class="openidm-btn-text">Download this video</span></button><button class="openidm-close-btn" type="button" aria-label="Sembunyikan tombol OpenIDM">×</button><div class="openidm-dropdown"><div class="openidm-dropdown-header">Pilih kualitas video</div><div class="openidm-dropdown-list" aria-live="polite"></div></div>`;
-    if (getComputedStyle(container).position === "static") container.style.position = "relative";
-    container.append(panel);
+    // Mount outside the player: its overlays, clipping and event handlers must not swallow clicks.
+    panel.style.setProperty("position", "fixed", "important");
+    panel.style.setProperty("pointer-events", "auto", "important");
+    panels.set(player, { panel, container });
+    sizes.observe(player);
+    document.body.append(panel);
+    positionPanels();
     const trigger = panel.querySelector(".openidm-btn-pill");
     const dropdown = panel.querySelector(".openidm-dropdown");
     let loading = false;
     trigger.addEventListener("click", async event => {
+      event.preventDefault();
       event.stopPropagation();
       const open = dropdown.classList.toggle("open");
       trigger.setAttribute("aria-expanded", String(open));
@@ -144,11 +155,33 @@
         finally { loading = false; }
       }
     });
-    panel.querySelector(".openidm-close-btn").addEventListener("click", event => { event.stopPropagation(); panel.hidden = true; panel.style.setProperty("display", "none", "important"); });
+    // Keep player click handlers from consuming panel interactions or toggling playback.
+    for (const type of ["pointerdown", "mousedown", "mouseup", "dblclick"]) panel.addEventListener(type, event => event.stopPropagation());
+    panel.addEventListener("click", event => event.stopPropagation());
+    panel.querySelector(".openidm-close-btn").addEventListener("click", event => { event.preventDefault(); event.stopPropagation(); panel.hidden = true; panel.style.setProperty("display", "none", "important"); });
     panel.addEventListener("keydown", event => {
       if (event.key === "Escape") { dropdown.classList.remove("open"); trigger.setAttribute("aria-expanded", "false"); trigger.focus(); }
     });
   }
+  function positionPanels() {
+    for (const [player, { panel, container }] of panels) {
+      if (!player.isConnected) { sizes.unobserve(player); panel.remove(); panels.delete(player); continue; }
+      const root = document.fullscreenElement?.contains(player) ? document.fullscreenElement : document.body;
+      if (panel.parentElement !== root) root.append(panel);
+      const rect = player.getBoundingClientRect();
+      panel.style.setProperty("top", `${Math.max(4, rect.top + 12)}px`, "important");
+      panel.style.setProperty("right", `${Math.max(4, innerWidth - rect.right + 14)}px`, "important");
+      panel.style.visibility = rect.width && rect.height && rect.bottom > 0 && rect.top < innerHeight ? "visible" : "hidden";
+    }
+  }
+  let positionFrame;
+  function schedulePosition() {
+    if (positionFrame) return;
+    positionFrame = requestAnimationFrame(() => { positionFrame = null; positionPanels(); });
+  }
+  addEventListener("scroll", schedulePosition, true);
+  addEventListener("resize", schedulePosition);
+  document.addEventListener("fullscreenchange", schedulePosition);
   function scan() {
     if (location.hostname.includes("youtube.com")) {
       const player = document.getElementById("movie_player");
@@ -167,7 +200,19 @@
         pill.addEventListener("click", () => send({ action: "OPEN_DASHBOARD", url: location.href }).catch(error => toast(error.message, "error")));
         document.body.append(pill);
       }
-      return;
+      if (!OpenIDM.driveFileUrl(location.href)) return;
+      // Drive's poster is above its player iframe. Put a panel in this document as well,
+      // so downloading works before playback, even when the iframe's own button is covered.
+      if (/\.(mp4|webm|mkv|mov|avi|m4v|flv)\b/i.test(document.title)) {
+        const frames = [...document.querySelectorAll("iframe")].filter(frame => {
+          const rect = frame.getBoundingClientRect();
+          return rect.width >= 240 && rect.height >= 140;
+        }).sort((a, b) => {
+          const ra = a.getBoundingClientRect(), rb = b.getBoundingClientRect();
+          return rb.width * rb.height - ra.width * ra.height;
+        });
+        if (frames[0]) attach(frames[0], frames[0]);
+      }
     }
     for (const video of document.querySelectorAll("video")) {
       const rect = video.getBoundingClientRect();
@@ -177,7 +222,7 @@
       const src = frame.getAttribute("data-litespeed-src") || frame.getAttribute("src") || frame.getAttribute("data-src") || "";
       try {
         const host = new URL(src, location.href).hostname;
-        if (["dailymotion.com", "youtube.com", "youtube-nocookie.com", "youtu.be", "ok.ru", "odnoklassniki.ru", "vimeo.com"].some(d => host === d || host.endsWith(`.${d}`))) {
+        if (OpenIDM.driveFileUrl(new URL(src, location.href).href) || ["dailymotion.com", "youtube.com", "youtube-nocookie.com", "youtu.be", "ok.ru", "odnoklassniki.ru", "vimeo.com"].some(d => host === d || host.endsWith(`.${d}`))) {
           attach(frame.closest(".player-embed, .video-content, .player-area, .video-container, .embed-responsive") || frame.parentElement, frame);
         }
       } catch { /* Ignore malformed embedded player URLs. */ }
@@ -186,6 +231,7 @@
   let scanTimer;
   new MutationObserver(() => {
     clearTimeout(scanTimer);
+    schedulePosition();
     scanTimer = setTimeout(scan, 200);
   }).observe(document.body, { childList: true, subtree: true });
   document.addEventListener("click", event => {

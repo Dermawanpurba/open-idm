@@ -90,7 +90,7 @@ pub struct CaptureItem {
 #[derive(Deserialize, Debug)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Request {
-    Info { id: String, url: String },
+    Info { id: String, url: String, #[serde(default)] headers: BTreeMap<String, String> },
     Ping {
         id: String,
     },

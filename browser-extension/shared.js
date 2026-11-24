@@ -13,6 +13,27 @@
     const host = new URL(value).hostname;
     return ["youtube.com", "youtu.be", "tiktok.com", "instagram.com", "twitter.com", "x.com", "dailymotion.com", "vimeo.com", "facebook.com", "drive.google.com", "docs.google.com"].some(d => host === d || host.endsWith(`.${d}`));
   }
+  function driveFileUrl(value) {
+    const valid = httpUrl(value);
+    if (!valid) return null;
+    const url = new URL(valid);
+    if (!["drive.google.com", "docs.google.com", "drive.usercontent.google.com"].includes(url.hostname)) return null;
+    const id = url.pathname.match(/^\/file\/d\/([\w-]+)(?:\/|$)/)?.[1] ||
+      (["/open", "/uc", "/download"].includes(url.pathname) ? url.searchParams.get("id") : null);
+    if (!id || !/^[\w-]+$/.test(id)) return null;
+    return valid;
+  }
+  function driveDownloadUrl(value) {
+    if (!driveFileUrl(value)) return null;
+    const source = new URL(value);
+    const id = source.pathname.match(/^\/file\/d\/([\w-]+)/)?.[1] || source.searchParams.get("id");
+    const url = new URL("https://drive.usercontent.google.com/download");
+    url.searchParams.set("id", id);
+    url.searchParams.set("export", "download");
+    url.searchParams.set("confirm", "t");
+    for (const name of ["resourcekey", "authuser", "uuid", "at"]) if (source.searchParams.has(name)) url.searchParams.set(name, source.searchParams.get(name));
+    return url.href;
+  }
   function mediaKind(value, mime = "") {
     if (!httpUrl(value)) return null;
     const path = new URL(value).pathname.toLowerCase();
@@ -37,5 +58,5 @@
     if (/^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(name)) name = `_${name}`;
     return name;
   }
-  root.OpenIDM = { defaults, httpUrl, corePage, mediaKind, isDirect, safeFilename };
+  root.OpenIDM = { defaults, httpUrl, corePage, driveFileUrl, driveDownloadUrl, mediaKind, isDirect, safeFilename };
 })(globalThis);

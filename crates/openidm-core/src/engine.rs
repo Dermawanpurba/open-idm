@@ -23,6 +23,8 @@ const RETRY_RESET_BYTES: u64 = 64 * 1024;
 const MAX_BACKOFF: Duration = Duration::from_secs(10);
 /// A range is split only when both halves would be at least this big.
 const MIN_SPLIT: u64 = 256 * 1024;
+/// Drive accepts small range requests even when a whole-file request returns an HTML refusal.
+const DRIVE_REQUEST_BYTES: u64 = 8 * MIB;
 /// Buffered bytes per connection before they are written to disk.
 const FLUSH_BYTES: usize = 512 * 1024;
 /// Written at least this often so progress and resume state stay current on slow links.
@@ -301,6 +303,16 @@ fn is_sign_in_redirect(requested: &url::Url, landed: &url::Url) -> bool {
         || ["servicelogin", "/signin", "/login", "/sign-in", "/auth/login"].iter().any(|marker| path.contains(marker))
 }
 
+fn validate_file_response(requested: &url::Url, response: &Response) -> Result<(), EngineError> {
+    if is_sign_in_redirect(requested, response.url()) { return Err(EngineError::LoginRequired); }
+    if crate::drive::file_id(requested.as_str()).is_some() &&
+        response.headers().get(reqwest::header::CONTENT_DISPOSITION).and_then(|v| v.to_str().ok()).filter(|v| !v.is_empty()).is_none() &&
+        response.headers().get(reqwest::header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).is_some_and(|v| v.to_ascii_lowercase().contains("text/html")) {
+        return Err(EngineError::Video("Google Drive mengirim halaman penolakan, bukan berkas. Periksa kuota unduhan dan izin akses, lalu coba lagi melalui browser.".into()));
+    }
+    Ok(())
+}
+
 async fn probe(client: &Client, job: &Job, headers: &HeaderMap, resuming: bool) -> Result<Probe, EngineError> {
     let response = client
         .get(job.url.clone())
@@ -312,9 +324,7 @@ async fn probe(client: &Client, job: &Job, headers: &HeaderMap, resuming: bool) 
     let status = response.status();
     // Sites that need a session (Google Drive, Takeout) redirect cookieless requests to sign in.
     // Whatever that page answers, it is not the file.
-    if is_sign_in_redirect(&job.url, response.url()) {
-        return Err(EngineError::LoginRequired);
-    }
+    validate_file_response(&job.url, &response)?;
     if status == StatusCode::PARTIAL_CONTENT {
         let total = response
             .headers()
@@ -335,6 +345,7 @@ async fn probe(client: &Client, job: &Job, headers: &HeaderMap, resuming: bool) 
         if !response.status().is_success() {
             return Err(EngineError::Rejected(response.status().as_u16()));
         }
+        validate_file_response(&job.url, &response)?;
         let total = response.content_length();
         return Ok(Probe { response, ranges: false, total });
     }
@@ -397,7 +408,7 @@ pub async fn run(
 
     let first = Arc::new(Mutex::new(first_byte));
     let segmented = match total {
-        Some(total) if probed.ranges && total >= cfg.min_segmented => Some(total),
+        Some(total) if probed.ranges && (total >= cfg.min_segmented || crate::drive::file_id(job.url.as_str()).is_some()) => Some(total),
         _ => None,
     };
 
@@ -801,11 +812,15 @@ async fn attempt(ctx: &SegCtx, idx: usize) -> Result<SegEnd, AttemptError> {
         }
         (s.start + s.done, s.end)
     };
+    let to = if crate::drive::file_id(ctx.url.as_str()).is_some() { to.min(from.saturating_add(DRIVE_REQUEST_BYTES - 1)) } else { to };
+    let requested = to - from + 1;
+    let mut received = 0u64;
     let request = ctx.client.get(ctx.url.clone()).headers(ctx.headers.clone()).header(RANGE, format!("bytes={from}-{to}"));
     let response = tokio::select! {
         _ = ctx.stop.cancelled() => return Ok(SegEnd::Stopped),
         r = request.send() => r.map_err(|e| AttemptError::Retry(net(e)))?,
     };
+    validate_file_response(&ctx.url, &response).map_err(AttemptError::Fatal)?;
     match response.status().as_u16() {
         206 => {}
         200 => return Err(AttemptError::RangeIgnored),
@@ -845,10 +860,11 @@ async fn attempt(ctx: &SegCtx, idx: usize) -> Result<SegEnd, AttemptError> {
         let (take, reached_end) = {
             let mut plan = ctx.plan();
             let seg = &mut plan.segs[idx];
-            let take = (chunk.len() as u64).min(seg.remaining());
+            let take = (chunk.len() as u64).min(seg.remaining()).min(requested - received);
             seg.reserved += take;
-            (take as usize, seg.remaining() == 0)
+            (take as usize, seg.remaining() == 0 || received + take == requested)
         };
+        received += take as u64;
         buffer.extend_from_slice(&chunk[..take]);
         if take > 0 {
             signal_first(&ctx.first);
@@ -914,10 +930,12 @@ async fn single_attempt(
     let response = match reuse {
         Some(r) => r,
         None => {
-            let r = client
-                .get(job.url.clone())
-                .headers(headers.clone())
-                .send()
+            let mut request = client.get(job.url.clone()).headers(headers.clone());
+            // Drive may serve ranges while a request without Range returns an HTML quota page.
+            if crate::drive::file_id(job.url.as_str()).is_some() && total.is_some_and(|size| size > 0) {
+                request = request.header(RANGE, format!("bytes=0-{}", total.unwrap() - 1));
+            }
+            let r = request.send()
                 .await
                 .map_err(|e| AttemptError::Retry(net(e)))?;
             match r.status().as_u16() {
@@ -927,6 +945,7 @@ async fn single_attempt(
             }
         }
     };
+    validate_file_response(&job.url, &response).map_err(AttemptError::Fatal)?;
     let fatal = |e: io::Error| AttemptError::Fatal(io_err(e));
     let mut file = File::create(&job.part_path).await.map_err(fatal)?;
     progress.set_downloaded(0);

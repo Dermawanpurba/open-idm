@@ -53,7 +53,7 @@ pub fn classify_info(input: &str) -> Result<DirectInfo, String> {
     let host = url.host_str().unwrap_or("").to_ascii_lowercase();
     let needs_extractor = CORE_HOSTS.iter().any(|d| host == *d || host.ends_with(&format!(".{d}")));
     let path = url.path().to_ascii_lowercase();
-    if needs_extractor || path.ends_with(".m3u8") || path.ends_with(".mpd") {
+    if (needs_extractor && openidm_core::drive::file_id(input).is_none()) || path.ends_with(".m3u8") || path.ends_with(".mpd") {
         return Err(LEGACY_ONLY.into());
     }
     let filename = resolve_filename(None, None, &url);
@@ -101,6 +101,11 @@ pub fn list_downloads(m: Mgr, category: Option<String>, status: Option<String>) 
 
 #[tauri::command]
 pub async fn add_download(m: Mgr<'_>, url: String, filename: Option<String>, category: Option<String>, format_id: Option<String>) -> Result<TaskRow, String> {
+    if openidm_core::drive::file_id(&url).is_some() {
+        let info = m.video_info(&url).await?;
+        return m.add(NewTask { url, filename: filename.or(Some(info.filename)), category: category.or(Some(info.category)),
+            filesize: info.filesize, format_id: Some("direct".into()), ..Default::default() });
+    }
     if openidm_core::video::needs_extractor(&url) {
         let format = format_id.filter(|f| f != "direct").unwrap_or_else(|| "best".into());
         openidm_core::video::selector(&format)?;
@@ -167,7 +172,7 @@ pub fn open_download_dir(m: Mgr) -> Result<bool, String> {
 
 #[tauri::command]
 pub async fn get_info(m: Mgr<'_>, url: String) -> Result<serde_json::Value, String> {
-    if openidm_core::video::needs_extractor(&url) {
+    if openidm_core::drive::file_id(&url).is_some() || openidm_core::video::needs_extractor(&url) {
         return serde_json::to_value(m.video_info(&url).await?).map_err(|_| "Informasi video tidak valid.".into());
     }
     let direct = classify_info(&url)?;
