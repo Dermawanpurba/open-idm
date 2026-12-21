@@ -88,7 +88,18 @@
     retry.addEventListener("click", () => loadFormats(container, player));
     container.append(retry);
   }
+  function formatClock(totalSeconds) {
+    const s = Math.max(0, Math.floor(Number(totalSeconds) || 0));
+    const h = Math.floor(s / 3600);
+    const m = Math.floor((s % 3600) / 60);
+    const sec = s % 60;
+    const pad = n => String(n).padStart(2, "0");
+    return h > 0 ? `${h}:${pad(m)}:${pad(sec)}` : `${pad(m)}:${pad(sec)}`;
+  }
   function render(container, info) {
+    const dropdown = container.closest(".openidm-dropdown");
+    const clipBar = dropdown?.querySelector(".openidm-clip-bar");
+    if (clipBar) clipBar.hidden = Boolean(info.direct);
     container.replaceChildren();
     for (const format of info.formats || []) {
       const item = document.createElement("button");
@@ -109,20 +120,37 @@
       item.addEventListener("click", async event => {
         event.stopPropagation();
         if (item.disabled) return;
+        const startInput = dropdown?.querySelector(".openidm-clip-start");
+        const endInput = dropdown?.querySelector(".openidm-clip-end");
+        const startVal = startInput?.value.trim() || "";
+        const endVal = endInput?.value.trim() || "";
+        let clipRange = null;
+        if (!info.direct && (startVal || endVal)) {
+          const startSec = OpenIDM.parseTimecode(startVal);
+          const endSec = OpenIDM.parseTimecode(endVal);
+          if (startSec === null || endSec === null || endSec <= startSec) {
+            toast("Isi waktu Mulai dan Selesai yang valid (contoh: 41:23 - 42:23).", "error");
+            return;
+          }
+          clipRange = [startSec, endSec];
+        }
         item.disabled = true;
-        toast("Memulai unduhan…", "info");
+        toast(clipRange ? "Memulai unduhan potongan…" : "Memulai unduhan…", "info");
         const payload = { url: info.url || location.href, format_id: format.format_id, category: format.category || info.category || "Video", filesize: format.filesize || 0 };
         if (format.direct || info.direct) { payload.kind = "direct"; payload.contentType = format.contentType || ""; payload.filename = info.filename; }
         else {
           payload.title = info.title;
           const title = (info.title || "video").replace(/[\\/*?:"<>|]/g, "").trim();
           const resolution = format.resolution;
-          payload.filename = `${title}${resolution && !["Default", "Original", "Audio"].includes(resolution) ? ` [${resolution}]` : ""}.${format.ext || "mp4"}`;
+          const resTag = resolution && !["Default", "Original", "Audio"].includes(resolution) ? ` [${resolution}]` : "";
+          const clipTag = clipRange ? ` [${OpenIDM.formatClipTag(clipRange[0], clipRange[1])}]` : "";
+          if (clipRange) payload.format_id = `${format.format_id}@${clipRange[0]}-${clipRange[1]}`;
+          payload.filename = `${title}${resTag}${clipTag}.${format.ext || "mp4"}`;
         }
         try {
           const response = await send({ action: "DOWNLOAD_VIDEO", payload });
-          toast(response.engine === "browser" ? "Unduhan dimulai di Chrome." : "Unduhan ditambahkan ke antrean OpenIDM Desktop.");
-          container.closest(".openidm-dropdown")?.classList.remove("open");
+          toast(response.engine === "browser" ? "Unduhan dimulai di Chrome." : clipRange ? "Unduhan potongan ditambahkan ke antrean OpenIDM Desktop." : "Unduhan ditambahkan ke antrean OpenIDM Desktop.");
+          dropdown?.classList.remove("open");
         } catch (error) { toast(error.message, "error"); }
         finally { item.disabled = false; }
       });
@@ -133,7 +161,7 @@
     if (panels.has(player)) return;
     const panel = document.createElement("div");
     panel.className = "openidm-floating-panel";
-    panel.innerHTML = `<button class="openidm-btn-pill" type="button" aria-expanded="false"><svg class="openidm-play-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M5 16v5h14v-5"/></svg><span class="openidm-btn-text">Download this video</span></button><button class="openidm-close-btn" type="button" aria-label="Sembunyikan tombol OpenIDM">×</button><div class="openidm-dropdown"><div class="openidm-dropdown-header">Pilih kualitas video</div><div class="openidm-dropdown-list" aria-live="polite"></div></div>`;
+    panel.innerHTML = `<button class="openidm-btn-pill" type="button" aria-expanded="false"><svg class="openidm-play-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M5 16v5h14v-5"/></svg><span class="openidm-btn-text">Download this video</span></button><button class="openidm-close-btn" type="button" aria-label="Sembunyikan tombol OpenIDM">×</button><div class="openidm-dropdown"><div class="openidm-dropdown-header">Pilih kualitas video</div><div class="openidm-clip-bar"><div class="openidm-clip-top"><span>Potong klip (opsional)</span><button class="openidm-clip-now" type="button">Dari waktu video</button></div><div class="openidm-clip-row"><input class="openidm-clip-input openidm-clip-start" type="text" inputmode="numeric" placeholder="Mulai 00:00" aria-label="Waktu mulai klip"><span class="openidm-clip-dash">-</span><input class="openidm-clip-input openidm-clip-end" type="text" inputmode="numeric" placeholder="Selesai 01:00" aria-label="Waktu selesai klip"></div></div><div class="openidm-dropdown-list" aria-live="polite"></div></div>`;
     // Mount outside the player: its overlays, clipping and event handlers must not swallow clicks.
     panel.style.setProperty("position", "fixed", "important");
     panel.style.setProperty("pointer-events", "auto", "important");
@@ -143,6 +171,27 @@
     positionPanels();
     const trigger = panel.querySelector(".openidm-btn-pill");
     const dropdown = panel.querySelector(".openidm-dropdown");
+    const clipNowBtn = panel.querySelector(".openidm-clip-now");
+    const startInput = panel.querySelector(".openidm-clip-start");
+    const endInput = panel.querySelector(".openidm-clip-end");
+    if (player.tagName !== "VIDEO" && clipNowBtn) clipNowBtn.hidden = true;
+    clipNowBtn?.addEventListener("click", event => {
+      event.preventDefault();
+      event.stopPropagation();
+      const startSec = Math.max(0, Math.floor(player.currentTime || 0));
+      const rawDur = Number.isFinite(player.duration) && player.duration > startSec ? Math.floor(player.duration) : startSec + 60;
+      const endSec = Math.max(startSec + 1, Math.min(startSec + 60, rawDur));
+      if (startInput) startInput.value = formatClock(startSec);
+      if (endInput) endInput.value = formatClock(endSec);
+    });
+    for (const input of [startInput, endInput]) {
+      if (!input) continue;
+      for (const type of ["keydown", "keyup", "keypress"]) {
+        input.addEventListener(type, event => {
+          if (event.key !== "Escape") event.stopPropagation();
+        });
+      }
+    }
     let loading = false;
     trigger.addEventListener("click", async event => {
       event.preventDefault();
@@ -247,6 +296,7 @@
     lastUrl = location.href;
     cache.clear();
     document.querySelectorAll(".openidm-dropdown.open").forEach(dropdown => dropdown.classList.remove("open"));
+    document.querySelectorAll(".openidm-clip-input").forEach(input => { input.value = ""; });
     scan();
   }, 1000);
   scan();

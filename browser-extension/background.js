@@ -96,7 +96,9 @@ async function download(payload, tabId, sender = {}) {
   const headers = { ...(match?.headers || {}) };
   if (!headers.Referer && httpUrl(sender.tab?.url)) headers.Referer = sender.tab.url;
   const drive = OpenIDM.driveDownloadUrl(url);
+  const yt = OpenIDM.isYoutubeUrl(url);
   if (direct || drive) await withSessionCookies(drive || url, headers, Boolean(sender.tab?.incognito));
+  else if (yt) await withSessionCookies("https://www.youtube.com/", headers, Boolean(sender.tab?.incognito));
   {
     try {
       const reply = await OpenIDMNative.request({ type: "add", url, filename: safeFilename(payload.filename) || undefined,
@@ -179,8 +181,10 @@ async function handle(request, sender) {
       if (!url) throw new Error("Tautan tidak valid.");
       const headers = {};
       const drive = OpenIDM.driveDownloadUrl(url);
+      const yt = OpenIDM.isYoutubeUrl(url);
       if (drive) await withSessionCookies(drive, headers, Boolean(sender.tab?.incognito));
-      const reply = await OpenIDMNative.request({ type: "info", url, ...(drive ? { headers } : {}) }, { timeout: 130000 });
+      else if (yt) await withSessionCookies("https://www.youtube.com/", headers, Boolean(sender.tab?.incognito));
+      const reply = await OpenIDMNative.request({ type: "info", url, ...(Object.keys(headers).length ? { headers } : {}) }, { timeout: 130000 });
       return { success: true, info: reply.info };
     }
     case "OPEN_DASHBOARD": {

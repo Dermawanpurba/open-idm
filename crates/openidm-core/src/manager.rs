@@ -127,7 +127,7 @@ impl Manager {
 
     pub async fn info_with_headers(&self, url: &str, headers: &BTreeMap<String, String>) -> Result<crate::video::VideoInfo, String> {
         if crate::drive::file_id(url).is_some() { return crate::drive::info(&self.client, url, headers).await; }
-        crate::video::Tools::at(&self.data_dir).info(url).await
+        crate::video::Tools::at(&self.data_dir).info_with_headers(url, headers).await
     }
 
     pub fn update_settings(self: &Arc<Self>, settings: Settings) -> Result<Settings, String> {

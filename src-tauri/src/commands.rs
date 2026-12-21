@@ -19,9 +19,10 @@ type Mgr<'a> = State<'a, Arc<Manager>>;
 const LEGACY_ONLY: &str = "Tautan halaman ini perlu dianalisis sebagai video. Untuk folder Google Drive, gunakan tautan berkas langsung.";
 
 /// Sites whose pages need the extractor (stage 2/3), not a plain file download.
-const CORE_HOSTS: [&str; 11] = [
-    "youtube.com", "youtu.be", "tiktok.com", "instagram.com", "twitter.com", "x.com", "dailymotion.com",
-    "vimeo.com", "facebook.com", "drive.google.com", "docs.google.com",
+const CORE_HOSTS: [&str; 15] = [
+    "youtube.com", "youtu.be", "youtube-nocookie.com", "tiktok.com", "instagram.com", "twitter.com", "x.com",
+    "dailymotion.com", "vimeo.com", "facebook.com", "ok.ru", "odnoklassniki.ru", "bilibili.tv",
+    "drive.google.com", "docs.google.com",
 ];
 
 #[derive(Debug, PartialEq, Clone, Copy)]
@@ -113,10 +114,11 @@ pub async fn add_download(m: Mgr<'_>, url: String, filename: Option<String>, cat
             Some(name) => name,
             None => m.video_info(&url).await?.filename,
         };
+        let is_audio = openidm_core::video::is_audio_format(&format);
         let mut path = PathBuf::from(&filename);
-        path.set_extension(if format == "audio" { "m4a" } else { "mp4" });
+        path.set_extension(if is_audio { "m4a" } else { "mp4" });
         filename = path.to_string_lossy().into_owned();
-        let category = category.filter(|c| c != "General").unwrap_or_else(|| if format == "audio" { "Music" } else { "Video" }.into());
+        let category = category.filter(|c| c != "General").unwrap_or_else(|| if is_audio { "Music" } else { "Video" }.into());
         return m.add(NewTask { url, filename: Some(filename), category: Some(category), format_id: Some(format), ..Default::default() });
     }
     classify_info(&url)?;

@@ -98,15 +98,16 @@ pub async fn handle<P: Prompter, U: UiHooks>(request: Request, m: &Arc<Manager>,
                 let format = item.format_id.as_deref().unwrap_or("best");
                 if let Err(message) = openidm_core::video::selector(format) { return Response::error(id, message); }
                 if task.filename.is_none() {
-                    match m.video_info(&item.url).await {
+                    match m.info_with_headers(&item.url, &task.headers).await {
                         Ok(info) => task.filename = Some(info.filename),
                         Err(message) => return Response::error(id, message),
                     }
                 }
-                task.category = Some(if format == "audio" { "Music" } else { "Video" }.into());
+                let is_audio = openidm_core::video::is_audio_format(format);
+                task.category = Some(if is_audio { "Music" } else { "Video" }.into());
                 if let Some(filename) = task.filename.as_mut() {
                     let mut path = PathBuf::from(filename.as_str());
-                    path.set_extension(if format == "audio" { "m4a" } else { "mp4" });
+                    path.set_extension(if is_audio { "m4a" } else { "mp4" });
                     *filename = path.to_string_lossy().into_owned();
                 }
             }

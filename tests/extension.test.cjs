@@ -536,3 +536,93 @@ test('silent video analysis returns an actionable error after its deadline', asy
   assert.equal(result.success, false);
   assert.match(result.error, /tidak merespons/);
 });
+
+// ---- YouTube session cookies & synced video hosts ----
+
+test('corePage and isYoutubeUrl recognize synced video hosts and reject deceptive hosts', () => {
+  const api = worker().context.OpenIDM;
+  for (const url of [
+    'https://ok.ru/video/12345',
+    'https://odnoklassniki.ru/videoembed/12345',
+    'https://www.bilibili.tv/en/video/123',
+    'https://www.youtube-nocookie.com/embed/abc',
+  ]) {
+    assert.equal(api.corePage(url), true, url);
+  }
+  assert.equal(api.isYoutubeUrl('https://www.youtube.com/watch?v=abc'), true);
+  assert.equal(api.isYoutubeUrl('https://youtu.be/abc'), true);
+  assert.equal(api.isYoutubeUrl('https://www.youtube-nocookie.com/embed/abc'), true);
+  assert.equal(api.isYoutubeUrl('https://youtube.com.evil.test/watch?v=abc'), false);
+  assert.equal(api.isYoutubeUrl('https://ok.ru/video/123'), false);
+});
+
+test('YouTube FETCH_INFO and DOWNLOAD_VIDEO forward session cookies when non-incognito', async () => {
+  const w = worker();
+  const ytUrl = 'https://www.youtube.com/watch?v=MuWSTC5pQCc';
+  const sender = { id: 'test', frameId: 0, url: ytUrl, tab: { id: 9, url: ytUrl, incognito: false } };
+  w.jar.cookies = [
+    { prefix: 'https://www.youtube.com/', name: 'SAPISID', value: 'yt-sap' },
+    { prefix: 'https://www.youtube.com/', name: 'LOGIN_INFO', value: 'yt-login' },
+    { prefix: 'https://other.test/', name: 'LEAK', value: 'no' },
+  ];
+  w.native.reply = m => ({ id: m.id, ok: true, task_id: 'yt-1', info: { url: ytUrl, formats: [{ format_id: 'video:480' }] } });
+  const info = await w.send({ action: 'FETCH_INFO', url: ytUrl }, sender);
+  assert.equal(info.info.formats[0].format_id, 'video:480');
+  const dl = await w.send({ action: 'DOWNLOAD_VIDEO', payload: { url: ytUrl, format_id: 'video:480' } }, sender);
+  assert.equal(dl.engine, 'app');
+  assert.equal(w.native.sent.length, 2);
+  assert.equal(w.native.sent[0].type, 'info');
+  assert.equal(w.native.sent[0].headers.Cookie, 'SAPISID=yt-sap; LOGIN_INFO=yt-login');
+  assert.equal(w.native.sent[1].type, 'add');
+  assert.equal(w.native.sent[1].headers.Cookie, 'SAPISID=yt-sap; LOGIN_INFO=yt-login');
+  assert.equal(w.jar.queries[0].url, 'https://www.youtube.com/');
+});
+
+test('YouTube FETCH_INFO and DOWNLOAD_VIDEO in incognito never query or send cookies', async () => {
+  const w = worker();
+  const ytUrl = 'https://www.youtube.com/watch?v=MuWSTC5pQCc';
+  const sender = { id: 'test', frameId: 0, url: ytUrl, tab: { id: 10, url: ytUrl, incognito: true } };
+  w.jar.cookies = [{ prefix: 'https://www.youtube.com/', name: 'SAPISID', value: 'yt-sap' }];
+  w.native.reply = m => ({ id: m.id, ok: true, task_id: 'yt-2', info: { url: ytUrl, formats: [] } });
+  await w.send({ action: 'FETCH_INFO', url: ytUrl }, sender);
+  await w.send({ action: 'DOWNLOAD_VIDEO', payload: { url: ytUrl, format_id: 'video:480' } }, sender);
+  assert.equal(w.jar.queries.length, 0);
+  assert.equal(w.native.sent[0].headers, undefined);
+  assert.equal('Cookie' in (w.native.sent[1].headers || {}), false);
+});
+
+// ---- clip timecode helpers & clipped downloads ----
+
+test('parseTimecode and formatClipTag validate and format clip ranges', () => {
+  const api = worker().context.OpenIDM;
+  assert.equal(api.parseTimecode('41:23'), 2483);
+  assert.equal(api.parseTimecode('1:02:05'), 3725);
+  assert.equal(api.parseTimecode('90'), 90);
+  assert.equal(api.parseTimecode('00:00'), 0);
+  for (const bad of ['', '   ', '41:99', '1:65:00', '-5', 'abc', '1:2:3:4']) {
+    assert.equal(api.parseTimecode(bad), null, `expected null for ${bad}`);
+  }
+  assert.equal(api.formatClipTag(2483, 2543), '41m23s-42m23s');
+  assert.equal(api.formatClipTag(3725, 3785), '1h02m05s-1h03m05s');
+});
+
+test('clipped YouTube DOWNLOAD_VIDEO forwards clip format_id and session cookies', async () => {
+  const w = worker();
+  const ytUrl = 'https://www.youtube.com/watch?v=pJnjb2sKScM';
+  const sender = { id: 'test', frameId: 0, url: ytUrl, tab: { id: 12, url: ytUrl, incognito: false } };
+  w.jar.cookies = [{ prefix: 'https://www.youtube.com/', name: 'SID', value: 'yt-sid' }];
+  w.native.reply = m => ({ id: m.id, ok: true, task_id: 'clip-1' });
+  const result = await w.send({
+    action: 'DOWNLOAD_VIDEO',
+    payload: {
+      url: ytUrl,
+      format_id: 'video:1080@2483-2543',
+      filename: 'Reza Arap [1080p] [41m23s-42m23s].mp4',
+    },
+  }, sender);
+  assert.equal(result.engine, 'app');
+  assert.equal(w.native.sent[0].type, 'add');
+  assert.equal(w.native.sent[0].format_id, 'video:1080@2483-2543');
+  assert.equal(w.native.sent[0].filename, 'Reza Arap [1080p] [41m23s-42m23s].mp4');
+  assert.equal(w.native.sent[0].headers.Cookie, 'SID=yt-sid');
+});
