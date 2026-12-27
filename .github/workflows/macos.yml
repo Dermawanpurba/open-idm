@@ -12,10 +12,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - runner: macos-14
+          - runner: macos-15
             target: aarch64-apple-darwin
             label: Apple-Silicon
-          - runner: macos-13
+          - runner: macos-15-intel
             target: x86_64-apple-darwin
             label: Intel
 
@@ -28,7 +28,6 @@ jobs:
         run: |
           uname -a
           uname -m
-          rustc --version || true
 
       - uses: dtolnay/rust-toolchain@stable
         with:
