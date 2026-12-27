@@ -1,10 +1,23 @@
-
 name: macOS build
 
 on:
   workflow_dispatch:
   push:
+    branches: ["main"]
     tags: ["v*"]
+    paths:
+      - ".github/workflows/macos.yml"
+      - "build-macos.sh"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "crates/**"
+      - "src-tauri/**"
+      - "ui/**"
+      - "browser-extension/**"
+
+concurrency:
+  group: macos-build-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   build:
@@ -18,36 +31,39 @@ jobs:
         run: |
           uname -a
           uname -m
+          sw_vers
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-apple-darwin
 
-      - name: Install dependencies
-        run: |
-          brew update
-          brew install ffmpeg node
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+
+      - name: Cache Tauri CLI
+        uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/cargo-tauri
+          key: cargo-tauri-v2-${{ runner.os }}-${{ runner.arch }}
 
       - name: Build OpenIDM
         run: |
-          ./build-macos.sh aarch64-apple-darwin
+          bash ./build-macos.sh aarch64-apple-darwin
 
       - name: Package application
         run: |
           cd target/aarch64-apple-darwin/release/bundle
-
           ditto -c -k --keepParent \
             macos/OpenIDM.app \
             OpenIDM-macOS-Apple-Silicon.zip
-
-          cp dmg/*.dmg . 2>/dev/null || true
+          ls -lh OpenIDM-macOS-Apple-Silicon.zip dmg/*.dmg
 
       - name: Upload build artifacts
         uses: actions/upload-artifact@v4
         with:
           name: OpenIDM-macOS-Apple-Silicon
           path: |
-            target/aarch64-apple-darwin/release/bundle/OpenIDM-macOS-*.zip
-            target/aarch64-apple-darwin/release/bundle/*.dmg
-          if-no-files-found: warn
+            target/aarch64-apple-darwin/release/bundle/OpenIDM-macOS-Apple-Silicon.zip
+            target/aarch64-apple-darwin/release/bundle/dmg/*.dmg
+          if-no-files-found: error

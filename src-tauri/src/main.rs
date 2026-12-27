@@ -82,6 +82,14 @@ fn main() {
             bridge::confirm_get,
             bridge::confirm_decide,
         ])
-        .run(tauri::generate_context!())
-        .expect("OpenIDM failed to start");
+        .build(tauri::generate_context!())
+        .expect("OpenIDM failed to start")
+        .run(|app, event| {
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Reopen { has_visible_windows: false, .. } = event {
+                tray::show_main(app);
+            }
+            #[cfg(not(target_os = "macos"))]
+            let _ = (app, event);
+        });
 }

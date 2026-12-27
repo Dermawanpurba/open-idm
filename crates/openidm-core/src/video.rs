@@ -94,9 +94,21 @@ impl Tools {
         if let Some(found) = candidates.into_iter().find(|c| c.is_file()) {
             return Some(found);
         }
-        std::env::var_os("PATH").and_then(|path| {
+        if let Some(found) = std::env::var_os("PATH").and_then(|path| {
             std::env::split_paths(&path).map(|d| d.join(&file)).find(|c| c.is_file())
-        })
+        }) {
+            return Some(found);
+        }
+        #[cfg(target_os = "macos")]
+        {
+            for dir in ["/opt/homebrew/bin", "/usr/local/bin"] {
+                let candidate = Path::new(dir).join(&file);
+                if candidate.is_file() {
+                    return Some(candidate);
+                }
+            }
+        }
+        None
     }
 
     fn command(&self) -> Result<Command, String> {
