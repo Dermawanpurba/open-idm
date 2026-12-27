@@ -1,11 +1,15 @@
+
 name: macOS build
+
 on:
   workflow_dispatch:
   push:
     tags: ["v*"]
+
 jobs:
   build:
     strategy:
+      fail-fast: false
       matrix:
         include:
           - runner: macos-14
@@ -14,21 +18,34 @@ jobs:
           - runner: macos-13
             target: x86_64-apple-darwin
             label: Intel
+
     runs-on: ${{ matrix.runner }}
+
     steps:
       - uses: actions/checkout@v4
+
+      - name: Check runner architecture
+        run: |
+          uname -a
+          uname -m
+          rustc --version || true
+
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
+
       - name: Install helpers
         run: brew install ffmpeg node
+
       - name: Build
         run: ./build-macos.sh ${{ matrix.target }}
+
       - name: Package
         run: |
           cd target/${{ matrix.target }}/release/bundle
           ditto -c -k --keepParent macos/OpenIDM.app "OpenIDM-macOS-${{ matrix.label }}.zip"
           cp dmg/*.dmg . 2>/dev/null || true
+
       - uses: actions/upload-artifact@v4
         with:
           name: OpenIDM-macOS-${{ matrix.label }}
