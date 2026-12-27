@@ -15,6 +15,7 @@ jobs:
           - runner: macos-15
             target: aarch64-apple-darwin
             label: Apple-Silicon
+
           - runner: macos-15-intel
             target: x86_64-apple-darwin
             label: Intel
@@ -22,32 +23,45 @@ jobs:
     runs-on: ${{ matrix.runner }}
 
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout source
+        uses: actions/checkout@v4
 
       - name: Check runner architecture
         run: |
+          echo "Runner OS:"
           uname -a
+          echo "Architecture:"
           uname -m
 
-      - uses: dtolnay/rust-toolchain@stable
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
 
-      - name: Install helpers
-        run: brew install ffmpeg node
+      - name: Install dependencies
+        run: |
+          brew update
+          brew install ffmpeg node
 
-      - name: Build
-        run: ./build-macos.sh ${{ matrix.target }}
+      - name: Build OpenIDM
+        run: |
+          ./build-macos.sh ${{ matrix.target }}
 
-      - name: Package
+      - name: Package application
         run: |
           cd target/${{ matrix.target }}/release/bundle
-          ditto -c -k --keepParent macos/OpenIDM.app "OpenIDM-macOS-${{ matrix.label }}.zip"
+
+          ditto -c -k --keepParent \
+            macos/OpenIDM.app \
+            "OpenIDM-macOS-${{ matrix.label }}.zip"
+
           cp dmg/*.dmg . 2>/dev/null || true
 
-      - uses: actions/upload-artifact@v4
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
         with:
           name: OpenIDM-macOS-${{ matrix.label }}
           path: |
             target/${{ matrix.target }}/release/bundle/OpenIDM-macOS-*.zip
             target/${{ matrix.target }}/release/bundle/*.dmg
+          if-no-files-found: warn
