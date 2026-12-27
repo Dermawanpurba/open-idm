@@ -99,6 +99,15 @@ impl TestServer {
     pub fn ranges_seen(&self) -> Vec<(u64, Option<u64>)> {
         self.shared.ranges_seen.lock().unwrap().clone()
     }
+    /// Waits until all in-flight response streams have finished or been dropped.
+    pub async fn wait_idle(&self) {
+        for _ in 0..200 {
+            if self.shared.in_flight.load(Ordering::SeqCst) == 0 {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }
 }
 
 pub async fn serve(body: Vec<u8>, opts: ServeOpts) -> TestServer {

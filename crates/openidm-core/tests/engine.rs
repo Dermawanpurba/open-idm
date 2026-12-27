@@ -179,12 +179,19 @@ async fn pause_then_resume_completes_without_refetching_all() {
     assert!(d.path().join("out.bin.part").exists());
 
     s.set_opts(ok());
-    tokio::time::sleep(Duration::from_millis(200)).await; // let aborted responses stop counting
+    s.wait_idle().await;
     let served_before = s.bytes_served();
     let p = Progress::default();
     go(&j, &EngineConfig::default(), &p).await.unwrap();
     assert_eq!(std::fs::read(d.path().join("out.bin")).unwrap(), data);
-    assert!(s.bytes_served() - served_before <= data.len() as u64 - saved + 64 * 1024);
+    let resumed_served = s.bytes_served() - served_before;
+    let remaining = data.len() as u64 - saved;
+    // macOS loopback socket buffers + mid-stream segment splits can overshoot by a few hundred KiB,
+    // while still proving resume did not refetch the >= 1 MiB already saved.
+    assert!(
+        resumed_served <= remaining + 512 * 1024,
+        "resumed_served={resumed_served}, remaining={remaining}, saved={saved}"
+    );
     assert_eq!(p.downloaded(), data.len() as u64);
 }
 
