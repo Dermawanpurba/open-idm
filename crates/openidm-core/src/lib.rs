@@ -7,6 +7,8 @@ pub mod manager;
 pub mod naming;
 pub mod settings;
 pub mod protocol;
+pub mod platform;
+#[cfg(windows)]
 pub mod winutil;
 pub mod video;
 

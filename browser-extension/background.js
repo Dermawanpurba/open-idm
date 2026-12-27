@@ -89,7 +89,7 @@ async function download(payload, tabId, sender = {}) {
   const match = media.find(m => m.url === url);
   const direct = !corePage(url) && isDirect(url, match?.contentType || payload.contentType, payload.kind);
   if (mode === "browser") {
-    if (!direct) throw new Error("Tautan ini memerlukan OpenIDM Desktop. Pilih mode Otomatis atau Desktop, lalu jalankan OpenIDM.exe.");
+    if (!direct) throw new Error("Tautan ini memerlukan OpenIDM Desktop. Pilih mode Otomatis atau Desktop, lalu jalankan OpenIDM.");
     return browserDownload({ ...payload, url }, options);
   }
   // Headers belong to this exact resource, never an unrelated request in its tab.

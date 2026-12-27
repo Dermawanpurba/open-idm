@@ -13,15 +13,15 @@ use openidm_core::manager::Manager;
 use tauri::{AppHandle, Manager as _, WindowEvent};
 use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
 
-/// Data (database, settings) lives next to the executable: the app is portable.
+/// Data (database, settings): next to the executable on Windows (portable),
+/// ~/Library/Application Support/OpenIDM on macOS (the .app must stay read-only).
 pub fn data_dir() -> PathBuf {
-    std::env::current_exe()
-        .ok()
-        .and_then(|exe| exe.parent().map(PathBuf::from))
-        .unwrap_or_else(|| PathBuf::from("."))
+    let dir = openidm_core::platform::app_data_dir();
+    let _ = std::fs::create_dir_all(&dir);
+    dir
 }
 
-/// Makes the Windows "run at sign-in" entry match the setting.
+/// Makes the "run at sign-in" entry match the setting (registry on Windows, LaunchAgent on macOS).
 pub fn sync_autostart(app: &AppHandle, enabled: bool) {
     let autolaunch = app.autolaunch();
     if autolaunch.is_enabled().unwrap_or(false) != enabled {
@@ -45,7 +45,7 @@ fn main() {
             app.manage(manager.clone());
             tray::build(app.handle())?;
             // Re-register on every start so a moved folder keeps working. Failure is shown in Pengaturan.
-            let _ = register::register(&dir);
+            let _ = register::register(&register::exe_dir());
             tauri::async_runtime::spawn(bridge::serve(app.handle().clone(), manager));
             if !background {
                 tray::show_main(app.handle());

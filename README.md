@@ -39,3 +39,28 @@ Lihat [panduan portable](docs/portable-rust.txt) dan [pemasangan ekstensi](brows
 - `tests`: pengujian ekstensi; tes Rust berada di crate masing-masing.
 
 File sumber Python lama masih disimpan sebagai referensi migrasi; tidak dipakai oleh `build.bat`, `build-rust.bat`, `run.bat`, atau paket portable utama. Cadangan data pengguna dari paket lama berada di `.backups/` dan tidak masuk Git maupun distribusi.
+
+## macOS (MacBook Pro / Mac)
+
+OpenIDM berjalan di macOS 11+ (Apple Silicon dan Intel). Data aplikasi
+(`downloads.db`, `settings.json`) tersimpan di
+`~/Library/Application Support/OpenIDM`, unduhan bawaan di `~/Downloads/OpenIDM`.
+Integrasi browser didaftarkan otomatis ke folder `NativeMessagingHosts`
+Chrome dan Edge di `~/Library/Application Support`, dan autostart memakai
+LaunchAgent.
+
+Build dari sumber di Mac:
+
+```bash
+./build-macos.sh                 # arsitektur Mac ini
+./build-macos.sh universal-apple-darwin
+```
+
+Hasilnya `OpenIDM.app` dan `.dmg` di `target/<target>/release/bundle/`.
+Build belum ditandatangani/notarisasi: buka pertama kali dengan klik kanan >
+Open. Helper video (yt-dlp, ffmpeg, node) dibundel di
+`OpenIDM.app/Contents/Resources/bin`; bila tidak ada, aplikasi memakai yang
+terpasang di PATH, misalnya dari Homebrew (`brew install yt-dlp ffmpeg node`).
+Ekstensi browser ada di `OpenIDM.app/Contents/Resources/browser-extension`
+(muat lewat `chrome://extensions` > Load unpacked). Build otomatis untuk
+Apple Silicon dan Intel tersedia lewat GitHub Actions `macOS build`.

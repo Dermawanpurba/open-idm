@@ -261,6 +261,7 @@ mod tests {
         assert!(filter_headers(&h).is_empty());
     }
 
+    #[cfg(windows)]
     #[test]
     fn pipe_name_has_sid() {
         let n = crate::winutil::pipe_name().unwrap();

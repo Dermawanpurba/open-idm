@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 
 use openidm_core::manager::Manager;
 use openidm_core::protocol::{request_id, Request, Response};
-use openidm_core::winutil::pipe_name;
+use openidm_core::platform::ipc_endpoint;
 use tauri::{AppHandle, Emitter, Manager as _, State, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
@@ -108,7 +108,7 @@ async fn handle_frame(app: AppHandle, m: Arc<Manager>, frame: Vec<u8>, closed: C
 
 /// Listens for the Native Messaging host for as long as the app runs.
 pub async fn serve(app: AppHandle, m: Arc<Manager>) {
-    let Ok(name) = pipe_name() else { return };
+    let Ok(name) = ipc_endpoint() else { return };
     let _ = pipe::serve_on(name, move |frame, closed| handle_frame(app.clone(), m.clone(), frame, closed)).await;
 }
 

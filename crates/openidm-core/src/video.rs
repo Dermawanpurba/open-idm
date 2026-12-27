@@ -17,6 +17,7 @@ use crate::naming::{http_url, safe_filename};
 
 const FILE_MARKER: &str = "__OPENIDM_FILE__";
 const PROGRESS_MARKER: &str = "__OPENIDM_PROGRESS__";
+#[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x08000000;
 
 static COOKIE_SEQ: AtomicU64 = AtomicU64::new(1);
@@ -79,20 +80,44 @@ pub struct Tools { pub bin: PathBuf }
 impl Tools {
     pub fn at(data_dir: &Path) -> Self { Self { bin: data_dir.join("bin") } }
 
-    fn command(&self) -> Result<Command, String> {
-        for file in ["yt-dlp.exe", "ffmpeg.exe", "node.exe"] {
-            if !self.bin.join(file).is_file() {
-                return Err(format!("Helper video {file} tidak ditemukan. Salin seluruh paket OpenIDM, termasuk folder bin."));
+    /// Finds a helper next to the app data, inside the macOS .app bundle
+    /// (Contents/Resources/bin), or on PATH (e.g. Homebrew on a Mac).
+    fn resolve(&self, stem: &str) -> Option<PathBuf> {
+        let file = crate::platform::exe_name(stem);
+        let mut candidates = vec![self.bin.join(&file)];
+        if let Ok(exe) = std::env::current_exe() {
+            if let Some(dir) = exe.parent() {
+                candidates.push(dir.join("bin").join(&file));
+                candidates.push(dir.join("../Resources/bin").join(&file));
             }
         }
-        let mut command = Command::new(self.bin.join("yt-dlp.exe"));
+        if let Some(found) = candidates.into_iter().find(|c| c.is_file()) {
+            return Some(found);
+        }
+        std::env::var_os("PATH").and_then(|path| {
+            std::env::split_paths(&path).map(|d| d.join(&file)).find(|c| c.is_file())
+        })
+    }
+
+    fn command(&self) -> Result<Command, String> {
+        let mut resolved = Vec::new();
+        for stem in ["yt-dlp", "ffmpeg", "node"] {
+            match self.resolve(stem) {
+                Some(path) => resolved.push(path),
+                None => return Err(format!(
+                    "Helper video {stem} tidak ditemukan. Salin seluruh paket OpenIDM termasuk folder bin, atau pasang {stem} (mis. brew install {stem})."
+                )),
+            }
+        }
+        let (yt_dlp, ffmpeg, node) = (&resolved[0], &resolved[1], &resolved[2]);
+        let mut command = Command::new(yt_dlp);
         command.args(["--ignore-config", "--no-plugin-dirs", "--no-cache-dir", "--no-playlist", "--encoding", "utf-8",
-            "--socket-timeout", "20", "--retries", "3", "--windows-filenames"])
-            .arg("--ffmpeg-location").arg(&self.bin)
-            .arg("--js-runtimes").arg(format!("node:{}", self.bin.join("node.exe").display()))
+            "--socket-timeout", "20", "--retries", "3"])
+            .arg("--ffmpeg-location").arg(ffmpeg.parent().unwrap_or(&self.bin))
+            .arg("--js-runtimes").arg(format!("node:{}", node.display()))
             .stdin(Stdio::null()).kill_on_drop(true);
         #[cfg(windows)]
-        command.creation_flags(CREATE_NO_WINDOW);
+        command.args(["--windows-filenames"]).creation_flags(CREATE_NO_WINDOW);
         Ok(command)
     }
 

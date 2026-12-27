@@ -19,7 +19,7 @@ pub struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        let home = std::env::var_os("USERPROFILE").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("C:\\"));
+        let home = crate::platform::home_dir();
         Settings {
             download_dir: home.join("Downloads").join("OpenIDM"),
             max_concurrent: 3,
@@ -54,7 +54,7 @@ impl Settings {
             return Err("Jumlah koneksi per unduhan harus antara 1 dan 16.".into());
         }
         if !self.download_dir.is_absolute() {
-            return Err("Folder unduhan harus berupa path lengkap, misalnya D:\\Unduhan.".into());
+            return Err("Folder unduhan harus berupa path lengkap.".into());
         }
         Ok(self)
     }

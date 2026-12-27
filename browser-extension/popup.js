@@ -45,7 +45,7 @@ async function checkStatus() {
   $("status-text").textContent = result.online ? "OpenIDM terhubung" : "OpenIDM belum terhubung";
   $("connection-help").textContent = result.online
     ? (result.video ? "Unduhan berkas dan video siap." : "Unduhan berkas siap. Perbarui aplikasi untuk fitur video.")
-    : "Buka OpenIDM.exe sekali agar browser mengenalinya, lalu klik Periksa lagi.";
+    : "Buka OpenIDM sekali agar browser mengenalinya, lalu klik Periksa lagi.";
 }
 async function loadMedia() {
   [currentTab] = await chrome.tabs.query({ active: true, currentWindow: true });

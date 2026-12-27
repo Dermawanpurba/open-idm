@@ -1,15 +1,19 @@
-//! Named-pipe server the Native Messaging host connects to. Frames use the browser's wire format.
+//! IPC server (named pipe on Windows, Unix socket on macOS) the Native Messaging host connects to. Frames use the browser's wire format.
 
 use std::future::Future;
 use std::io;
 
 use openidm_core::protocol::{read_frame_async, write_frame_async};
+#[cfg(windows)]
 use openidm_core::winutil::UserOnlySecurity;
+#[cfg(windows)]
 use tokio::net::windows::named_pipe::{NamedPipeServer, ServerOptions};
+use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
 /// Creates one pipe instance that only the current user can open and no remote client can reach.
+#[cfg(windows)]
 fn make_server(name: &str, first: bool) -> io::Result<NamedPipeServer> {
     let mut security = UserOnlySecurity::new()?;
     let mut options = ServerOptions::new();
@@ -22,6 +26,7 @@ fn make_server(name: &str, first: bool) -> io::Result<NamedPipeServer> {
 /// Serves `name` until an error. Every frame is handled on its own task, so a request that waits
 /// (a confirmation dialog) never blocks the others. `handler` gets a token that is cancelled when
 /// its connection closes.
+#[cfg(windows)]
 pub async fn serve_on<H, Fut>(name: String, handler: H) -> io::Result<()>
 where
     H: Fn(Vec<u8>, CancellationToken) -> Fut + Clone + Send + Sync + 'static,
@@ -35,8 +40,29 @@ where
     }
 }
 
-async fn connection<H, Fut>(pipe: NamedPipeServer, handler: H)
+/// Unix-socket twin of the named-pipe server (macOS/Linux). The socket lives
+/// in the per-user app data dir (mode 0700), so only this user can connect.
+#[cfg(not(windows))]
+pub async fn serve_on<H, Fut>(path: String, handler: H) -> io::Result<()>
 where
+    H: Fn(Vec<u8>, CancellationToken) -> Fut + Clone + Send + Sync + 'static,
+    Fut: Future<Output = Option<Vec<u8>>> + Send + 'static,
+{
+    use std::os::unix::fs::PermissionsExt;
+    // A stale socket from a previous run must not block startup; a live one
+    // means another instance owns it (single-instance plugin prevents that).
+    let _ = std::fs::remove_file(&path);
+    let listener = tokio::net::UnixListener::bind(&path)?;
+    let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
+    loop {
+        let (stream, _) = listener.accept().await?;
+        tokio::spawn(connection(stream, handler.clone()));
+    }
+}
+
+async fn connection<S, H, Fut>(pipe: S, handler: H)
+where
+    S: AsyncRead + AsyncWrite + Send + 'static,
     H: Fn(Vec<u8>, CancellationToken) -> Fut + Clone + Send + Sync + 'static,
     Fut: Future<Output = Option<Vec<u8>>> + Send + 'static,
 {
@@ -64,7 +90,7 @@ where
     let _ = writer.await;
 }
 
-#[cfg(test)]
+#[cfg(all(test, windows))]
 mod tests {
     use std::time::Duration;
 
